@@ -6,13 +6,16 @@ window.__ModuleLoader__.load({
     const h = React.createElement
 
     async function request(path, body, signal) {
-      const response = await fetch(`/enhanced-sessions/${path}`, {
+      const response = await fetch(new URL(`enhanced-sessions/${path}`, document.baseURI), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
         signal,
       })
-      if (!response.ok) throw new Error((await response.json()).error)
+      if (!response.ok) {
+        const { error } = await response.json().catch(() => ({}))
+        throw new Error(error ?? `DSH answered with error ${response.status}. Restarting it may help.`)
+      }
       return response
     }
     const post = async (...args) => (await request(...args)).json()
@@ -270,10 +273,14 @@ window.__ModuleLoader__.load({
         }
         const useWaiting = (sessionId) => React.useSyncExternalStore(subscribe, () => waiting()[sessionId])
 
+        /** Whether this DSH version has the place for `CancelRewind`. */
+        let canCancel = false
         /** By session: the text a rewind put into the input box, to tell it from what the user wrote. */
         const brought = new Map()
         const startRewind = async (sessionId, messageId) => {
           const input = composer(sessionId)
+          // Without these the message would be sent as an ordinary one.
+          if (!canCancel || !input.submit) throw new Error('This DSH version cannot rewind. Use Fork from here.')
           const { draft, attachmentIds } = input.state.getSnapshot()
           const untouched = waiting()[sessionId] && draft === brought.get(sessionId)
           if (!untouched && (draft.trim() || attachmentIds.length > 0)) {
@@ -314,13 +321,14 @@ window.__ModuleLoader__.load({
             sending = false
             return undefined
           }
-          return () => { delete input.submit }
+          return () => { input.submit = send }
         }
         const sendRewind = async (sessionId, messageId) => {
           const input = composer(sessionId)
           // The text with its file and command chips.
-          const draft = input.draftSnapshot
-          const files = ctx.get('conversation').resolveDraftAttachments(input.state.getSnapshot().attachmentIds)
+          const { draft: text, attachmentIds } = input.state.getSnapshot()
+          const draft = input.draftSnapshot ?? text
+          const files = ctx.get('conversation').resolveDraftAttachments(attachmentIds)
             .map(({ file }) => file)
           const { sessionId: copyId } = await post('rewind', { sessionId, messageId })
           setWaiting(sessionId, undefined)
@@ -355,10 +363,13 @@ window.__ModuleLoader__.load({
           { name: 'conversation.chat.user-actions', id: 'enhanced-sessions' },
           (props) => h(MessageActions, { ...props, useWaiting, fork, startRewind, onFailed: onActionFailed }),
         ))
-        ctx.slots.inject('conversation.input.right', () => ctx.slots.register(
-          { name: 'conversation.input.right', id: 'enhanced-sessions' },
-          (props) => h(CancelRewind, { ...props, useWaiting, takeOverSend, cancelRewind }),
-        ))
+        ctx.slots.inject('conversation.input.right', () => {
+          canCancel = true
+          return ctx.slots.register(
+            { name: 'conversation.input.right', id: 'enhanced-sessions' },
+            (props) => h(CancelRewind, { ...props, useWaiting, takeOverSend, cancelRewind }),
+          )
+        })
       },
     }
   },

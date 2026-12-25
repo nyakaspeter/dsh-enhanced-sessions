@@ -4,7 +4,7 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { rewoundFrom } from './rewind.js'
+import { belongsToAnother, rewoundFrom } from './rewind.js'
 
 /** In a workspace root: session folders are on. Shared with dsh-session-folders. */
 export const MARKER = '.dsh-session-folders'
@@ -17,7 +17,7 @@ const PLACEHOLDER = 'New Session'
 
 /** `Fix the pool leak!` -> `fix-the-pool-leak`, at most 40 characters. */
 export function slugify(text) {
-  const slug = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-')
+  const slug = text.normalize().toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
   return [...slug].slice(0, 40).join('').replace(/^-+|-+$/g, '')
 }
 
@@ -44,7 +44,7 @@ export async function createFolder(root, name, sessionId, date) {
 
 export async function readOwners(folder) {
   try {
-    return (await readFile(join(folder, OWNERS), 'utf8')).split('\n').filter(Boolean)
+    return (await readFile(join(folder, OWNERS), 'utf8')).split(/\r?\n/).filter(Boolean)
   } catch {
     return []
   }
@@ -123,7 +123,9 @@ async function moveToNewFolder(ctx, { agent, signal, modelSelection }, text) {
 
   const workingDirectory = ctx.get('workingDirectory')
   const root = workingDirectory.get(session)
-  const folder = await rewoundFolder(ctx, root, session) ?? await createFolder(root, name, agent.id)
+  // A session that was moved back to the workspace returns to the folder it already has.
+  const [own] = await findFolders(root, agent.id)
+  const folder = own ?? await rewoundFolder(ctx, root, session) ?? await createFolder(root, name, agent.id)
   // The move queues a "directory changed" notice. The request about to be sent already names the
   // new folder, and a queued notice would make the model answer twice.
   await workingDirectory.set(agent, folder, signal)
@@ -138,23 +140,23 @@ export function applyFolders(ctx) {
 
   ctx.on('agent/inbox/claimed', ({ agent, message }) => {
     const { session } = agent
-    if (message.source.kind !== 'user' || session.header.origin === 'subagent') return
+    if (message.source.kind !== 'user' || belongsToAnother(session.header)) return
     // Only the workspace itself has the marker, so a session in its own folder is left alone.
     const cwd = ctx.get('workingDirectory')?.get(session)
     if (!cwd || !existsSync(join(cwd, MARKER))) return
     waiting.set(agent.id, textOf(message))
   })
 
-  // DSH waits for this event before it sends a request to the model.
+  // DSH waits for the next two events, and an error in them would stop it: no message would be answered, and
+  // no session would open. So whatever goes wrong in here, or changes in DSH, only costs the folder.
   ctx.on('system-prompt/assemble', async (assembly, context, next) => {
-    const { agent, signal } = context
-    const text = agent && waiting.get(agent.id)
-    if (text === undefined) return next()
-    waiting.delete(agent.id)
     try {
-      await moveToNewFolder(ctx, context, text)
+      const id = context.agent?.id
+      const text = waiting.get(id)
+      waiting.delete(id)
+      if (text !== undefined) await moveToNewFolder(ctx, context, text)
     } catch (error) {
-      signal.throwIfAborted()
+      context?.signal?.throwIfAborted()
       console.warn('[enhanced-sessions] no folder for this session:', error)
     }
     return next()
@@ -162,9 +164,12 @@ export function applyFolders(ctx) {
 
   // A fork or a rewound copy starts in its source's folder: record it, so deleting one keeps the other's files.
   ctx.on('agent/created', async ({ agent }) => {
-    if (agent.session.header.origin === 'subagent') return
-    const folder = ctx.get('workingDirectory')?.get(agent.session)
-    if (!folder || !existsSync(join(folder, OWNERS))) return
-    await addOwner(folder, agent.id)
+    try {
+      if (belongsToAnother(agent.session.header)) return
+      const folder = ctx.get('workingDirectory')?.get(agent.session)
+      if (folder && existsSync(join(folder, OWNERS))) await addOwner(folder, agent.id)
+    } catch (error) {
+      console.warn('[enhanced-sessions] could not record who uses this folder:', error)
+    }
   })
 }

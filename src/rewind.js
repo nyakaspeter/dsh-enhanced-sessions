@@ -6,6 +6,9 @@ import { randomUUID } from 'node:crypto'
 /** What the user sets for a whole session. A rewind keeps the current choice, not the one from back then. */
 const SETTINGS = ['permission/preset', 'sandbox/mode', 'approval/policy', 'model/selection']
 
+/** Subagents and side conversations belong to another session, which the sidebar shows instead of them. */
+export const belongsToAnother = ({ origin }) => origin === 'subagent' || origin === 'side'
+
 const isFromUser = (event) => event.type === 'user/message' && event.data.source.kind === 'user'
 const attachmentsOf = ({ content }) => content.filter(({ type }) => type === 'image' || type === 'file')
 
@@ -53,10 +56,10 @@ async function withSession(ctx, sessionId, use) {
 }
 
 /** Refuse a session that cannot be rewound. */
-async function checkRewind(ctx, { id, origin }) {
-  if (origin === 'subagent' || origin === 'side') throw new Error('This session cannot be rewound.')
+async function checkRewind(ctx, header) {
+  if (belongsToAnother(header)) throw new Error('This session cannot be rewound.')
   // Archiving the original stops its work, and for scheduled tasks that means deleting them.
-  const active = await ctx.waterfall('workspace/session-activity', { sessionId: id }, async () => [])
+  const active = await ctx.waterfall('workspace/session-activity', { sessionId: header.id }, async () => [])
   if (active.some(({ kind }) => kind === 'schedule')) {
     throw new Error('This would delete the scheduled tasks of this session. Remove them first, or use Fork from here.')
   }

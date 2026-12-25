@@ -1,12 +1,21 @@
-// Moves a session, its subagent sessions, its earlier versions and its folder to the Trash. DSH has no
-// API for this, so `closeSession` and `forgetSession` reach into its internals.
+// Moves a session, the subagent and side sessions below it, its earlier versions and its folder to the
+// Trash. DSH has no API for this, so `closeSession` and `forgetSession` reach into its internals.
 import { execFile } from 'node:child_process'
-import { dirname } from 'node:path'
+import { basename, dirname } from 'node:path'
 import { promisify } from 'node:util'
 import { findFolders, readOwners, writeOwners } from './folders.js'
-import { rewoundFrom } from './rewind.js'
+import { belongsToAnother, rewoundFrom } from './rewind.js'
 
 const EFFECT = Symbol.for('cordis.effect')
+
+// The `trash` command only comes with macOS 15 and later.
+const TRASH = [
+  'use framework "Foundation"',
+  `set thePath to current application's NSProcessInfo's processInfo()'s environment()'s objectForKey:"DSH_TRASH"`,
+  `set theURL to current application's NSURL's fileURLWithPath:thePath`,
+  `set {done, problem} to current application's NSFileManager's defaultManager()'s trashItemAtURL:theURL resultingItemURL:(missing value) |error|:(reference)`,
+  `if not done then error (problem's localizedDescription() as text)`,
+].join('\n')
 
 const RECYCLE = [
   "$ErrorActionPreference = 'Stop'",
@@ -16,10 +25,10 @@ const RECYCLE = [
 
 /** The arguments for `execFile` that move a folder to the Trash on this system. */
 function trashCommand(folder) {
-  if (process.platform === 'darwin') return ['/usr/bin/trash', ['-s', folder]]
+  // The path goes in a variable, so no character in it can break the script.
+  const env = { ...process.env, DSH_TRASH: folder }
+  if (process.platform === 'darwin') return ['/usr/bin/osascript', ['-e', TRASH], { env }]
   if (process.platform === 'win32') {
-    // The path goes in a variable, so no character in it can break the script.
-    const env = { ...process.env, DSH_TRASH: folder }
     return ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', RECYCLE], { env, windowsHide: true }]
   }
   return ['gio', ['trash', folder]]
@@ -33,12 +42,12 @@ async function moveToTrash(folder) {
   }
 }
 
-/** The session's id followed by the ids of all subagent sessions below it. */
+/** The session's id followed by the ids of all subagent and side sessions below it. */
 export function sessionTree(headers, sessionId) {
   const ids = [sessionId]
   for (const id of ids) {
     for (const header of headers) {
-      if (header.origin === 'subagent' && header.parentSession === id && !ids.includes(header.id)) ids.push(header.id)
+      if (belongsToAnother(header) && header.parentSession === id && !ids.includes(header.id)) ids.push(header.id)
     }
   }
   return ids
@@ -67,6 +76,18 @@ async function closeSession(ctx, id) {
   if (ctx.get('sessions').get(id)) throw new Error('This DSH version cannot close a session, so nothing was deleted.')
 }
 
+/** Where DSH stores these sessions. Only a folder named after its session is sure to hold nothing else. */
+async function storedIn(ctx, ids) {
+  const stored = await ctx.get('sessionPersistence').list()
+  return stored.filter(({ header }) => ids.includes(header.id)).map(({ header, location }) => {
+    const folder = dirname(location?.path ?? '')
+    if (basename(folder) !== header.id) {
+      throw new Error('This DSH version stores sessions in a way this plugin does not know, so nothing was deleted.')
+    }
+    return folder
+  })
+}
+
 /**
  * Remove a deleted session from DSH's lists, its title cache and the sidebar. The files are gone by
  * now, so an internal that no longer exists is skipped; DSH rebuilds those lists when it restarts.
@@ -93,24 +114,23 @@ export async function planDelete(ctx, sessionId) {
   const headers = stored.map(({ header }) => header)
   const versions = earlierVersions(headers, ctx.get('workspaceRegistry').archivedSessionIds, sessionId)
   const ids = [sessionId, ...versions].flatMap((id) => sessionTree(headers, id))
-  const logs = stored
-    .filter(({ header, location }) => ids.includes(header.id) && location)
-    .map(({ location }) => dirname(location.path))
 
   // Two matches mean the folder was copied by hand; keep both rather than guess.
   const [folder, copy] = await findFolders(session.header.cwd, sessionId)
   const others = (folder ? await readOwners(folder) : [])
     .filter((id) => !ids.includes(id) && headers.some((header) => header.id === id))
   const ownFolder = folder && !copy && others.length === 0 ? folder : undefined
-  return { ids, logs, folder, ownFolder, others, versions }
+  return { ids, folder, ownFolder, others, versions }
 }
 
 export async function deleteSession(ctx, sessionId) {
-  const { ids, logs, folder, ownFolder, others } = await planDelete(ctx, sessionId)
+  const { ids, folder, ownFolder, others } = await planDelete(ctx, sessionId)
   const active = await ctx.waterfall('workspace/session-activity', { sessionId }, async () => [])
   if (active.length > 0) throw new Error('This session is still running or has scheduled tasks. Stop those first.')
 
   for (const id of [...ids].reverse()) await closeSession(ctx, id)
+  // Only now, since a session that was never used is not stored, and closing it is all it takes.
+  const logs = await storedIn(ctx, ids)
   // The folder goes first, so if it cannot be moved the session stays.
   if (ownFolder) await moveToTrash(ownFolder)
   for (const log of logs) await moveToTrash(log)

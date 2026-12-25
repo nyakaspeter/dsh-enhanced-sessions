@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { test } from 'node:test'
-import { applyFolders, createFolder, dateStamp, findFolders, MARKER, readOwners, slugify } from '../src/folders.js'
+import { applyFolders, createFolder, dateStamp, findFolders, MARKER, OWNERS, readOwners, slugify } from '../src/folders.js'
 
 const workspace = async () => realpath(await mkdtemp(join(tmpdir(), 'enhanced-sessions-')))
 const day = new Date(2026, 11, 25)
@@ -12,6 +12,8 @@ test('slugify keeps letters of any language and never ends in a dash', () => {
   assert.equal(slugify('Fix the pool leak!'), 'fix-the-pool-leak')
   assert.equal(slugify('../../Über schön'), 'über-schön')
   assert.equal(slugify('修复连接池'), '修复连接池')
+  assert.equal(slugify('हिन्दी में'), 'हिन्दी-में')
+  assert.equal(slugify('Cafe\u0301'), 'caf\u00e9')
   assert.equal(slugify(`${'a'.repeat(39)} tail`), 'a'.repeat(39))
   assert.equal(slugify('!!!'), '')
 })
@@ -29,6 +31,12 @@ test('findFolders matches by owner, not by name', async () => {
   await mkdir(join(root, 'src'))
   assert.deepEqual(await findFolders(root, 's1'), [folder])
   assert.deepEqual(await findFolders(root, 's2'), [])
+})
+
+test('readOwners also takes Windows line endings', async () => {
+  const folder = await createFolder(await workspace(), 'mine', 's1', day)
+  await writeFile(join(folder, OWNERS), 's1\r\ns2\r\n')
+  assert.deepEqual(await readOwners(folder), ['s1', 's2'])
 })
 
 /** Just enough of DSH to send a session a message. */
@@ -61,7 +69,8 @@ async function host({ generate, on = true, title, header = {}, stored = [] }) {
     listeners['agent/inbox/claimed']({ agent, message: { source: { kind: 'user' }, content: [{ type: 'text', text }] } })
     return listeners['system-prompt/assemble']({}, { agent, signal, modelSelection: { provider: 'p', model: 'm' } }, async () => 'sent')
   }
-  return { root, state, inbox, send }
+  const created = () => listeners['agent/created']({ agent })
+  return { root, state, inbox, send, created, listeners }
 }
 
 test('the first message names the session and moves it before the request is sent', async () => {
@@ -131,6 +140,50 @@ test('a session rewound to before the move goes back to the folder of the origin
   assert.equal(state.cwd, folder)
   assert.deepEqual(await readOwners(folder), ['s0', 's1'])
   assert.deepEqual((await readdir(root)).sort(), [MARKER, basename(folder)])
+})
+
+test('a session moved back to the workspace returns to its own folder', async () => {
+  const { root, state, send } = await host({ generate: async () => ({ title: 'Pool leak' }) })
+  await send('fix it')
+  const folder = state.cwd
+  state.cwd = root
+  await send('go on')
+  assert.equal(state.cwd, folder)
+  assert.deepEqual((await readdir(root)).sort(), [MARKER, basename(folder)])
+})
+
+test('subagent and side sessions neither get a folder nor count as using one', async () => {
+  for (const origin of ['subagent', 'side']) {
+    const { root, state, send, created } = await host({ generate: async () => assert.fail('must not name it'), header: { origin } })
+    await send('hello')
+    assert.equal(state.cwd, root)
+    state.cwd = await createFolder(root, 'mine', 'main', day)
+    await created()
+    assert.deepEqual(await readOwners(state.cwd), ['main'])
+  }
+})
+
+test('a fork is recorded in the folder, and failing to do so does not stop it', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const { root, state, created } = await host({})
+  state.cwd = await createFolder(root, 'mine', 'main', day)
+  await created()
+  assert.equal(await readFile(join(state.cwd, OWNERS), 'utf8'), 'main\ns1\n')
+  // A folder in place of the file can be neither read nor written.
+  state.cwd = join(root, 'broken')
+  await mkdir(join(state.cwd, OWNERS), { recursive: true })
+  await created()
+  assert.equal(console.warn.mock.callCount(), 1)
+})
+
+test('messages are answered and sessions open even if DSH changes what it passes along', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const { listeners } = await host({})
+  for (const changed of [undefined, {}, { agent: {} }]) {
+    assert.equal(await listeners['system-prompt/assemble']({}, changed, async () => 'sent'), 'sent')
+  }
+  await listeners['agent/created']({})
+  await listeners['agent/created']({ agent: {} })
 })
 
 test('no folder when the switch is off', async () => {

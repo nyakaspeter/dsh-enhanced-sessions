@@ -65,8 +65,9 @@ jobs. Workspaces where session folders were on stay on.
 and `src/delete.js` the one for deleting. `src/client.js` is everything on the page.
 
 DSH has no API for deleting or rewinding sessions, so parts of the plugin rely on DSH internals. It was built
-against 0.3.0-rc.5 and has no version check: a part keeps working as long as what it uses is there. If
-something stops working after a DSH update, check these first:
+against 0.3.0-rc.5 and has no version check: a part keeps working as long as what it uses is there, and
+Rewind and Delete refuse when they cannot be sure. DSH itself keeps working either way. If something stops
+working after a DSH update, check these first:
 
 - `sessionQuery.observeSession`, its `data.fork` and `agents.createFromData`: used to make the copy
 - the `conversation.chat.user-actions` slot, and `data-chat-flow-key` in the page: used for the buttons and
@@ -75,5 +76,7 @@ something stops working after a DSH update, check these first:
   rewind until you send
 - `sessionTitle.registration.provider`: used to name the session
 - the `agentLoop.scope(<id>)` effect: used to close a loaded session
+- `sessionPersistence.list` and its `location`: used to find what to delete. DSH's SQLite store has no
+  separate files for a session, so Delete refuses there
 - `workspaceRegistry.headers` and `.sessionPaths`, `sessionProjectionCache.table` and the
   `api-session/removed` event: used to remove a deleted session from DSH's lists
