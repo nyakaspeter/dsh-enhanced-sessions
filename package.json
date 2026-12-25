@@ -2,6 +2,13 @@
   "name": "dsh-enhanced-sessions",
   "version": "0.1.0",
   "description": "Adds Fork and Rewind to your messages in DeepSeek Harness, gives each session its own dated folder, and adds Delete session to the session menu.",
+  "icon": "./icon.svg",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nyakaspeter/dsh-enhanced-sessions.git"
+  },
+  "homepage": "https://github.com/nyakaspeter/dsh-enhanced-sessions#readme",
+  "license": "ISC",
   "private": true,
   "type": "module",
   "exports": {
@@ -10,7 +17,7 @@
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
-  "files": ["src", "locale", "cordis.patch.yml", "README.md"],
+  "files": ["src", "locale", "icon.svg", "cordis.patch.yml", "README.md", "LICENSE"],
   "scripts": {
     "test": "node --test"
   },

@@ -53,13 +53,17 @@ Two small files keep track of this: `.dsh-session-folders` in a workspace means 
 ## Install
 
 ```sh
-dsh plugin --profile desktop add link:/path/to/dsh-enhanced-sessions
+dsh plugin --profile desktop add github:nyakaspeter/dsh-enhanced-sessions
 ```
 
 Then restart DSH. Remove `dsh-session-folders` and `dsh-delete-session` first, since they do the same
 jobs. Workspaces where session folders were on stay on.
 
 ## Development
+
+To run it from a local copy, add `link:/path/to/dsh-enhanced-sessions` instead of the GitHub address. When
+you switch between the two, run `dsh plugin --profile desktop remove dsh-enhanced-sessions` first, or DSH
+keeps the old one.
 
 `npm test` runs the tests. `src/rewind.js` is the part for messages, `src/folders.js` the one for folders
 and `src/delete.js` the one for deleting. `src/client.js` is everything on the page.
