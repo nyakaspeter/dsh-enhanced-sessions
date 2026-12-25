@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Enhanced sessions",
+    "description": "Adds Fork and Rewind to your messages, gives each session its own dated folder in the workspaces you choose, and adds Delete session to every session's menu.",
+    "detail": "README.md"
+  }
+}
