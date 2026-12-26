@@ -1,0 +1,39 @@
+name: Release
+on:
+  push:
+    branches: [master]
+permissions:
+  contents: write
+# One at a time and in order: each run counts on from the version before it.
+concurrency:
+  group: release
+  queue: max
+jobs:
+  # On Windows because development happens on a Mac, so both get tested.
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Calculate the version
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release.sh pick
+      - if: steps.pick.outputs.version
+        run: npm test
+      - if: steps.pick.outputs.version
+        run: npm pack
+      - name: Publish the release
+        if: steps.pick.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMPED: ${{ steps.pick.outputs.bumped }}
+        run: bash scripts/release.sh publish

@@ -68,6 +68,11 @@ keeps the old one.
 `npm test` runs the tests. `src/rewind.js` is the part for messages, `src/folders.js` the one for folders
 and `src/delete.js` the one for deleting. `src/client.js` is everything on the page.
 
+Every push to `master` becomes a release. Give commits [conventional](https://www.conventionalcommits.org)
+titles, then run `npm run bump` before pushing. It works out the version from the titles (`feat` and breaking
+changes raise the middle number, anything else the last one) and puts it into the last commit. GitHub then
+runs the tests on Windows and publishes the release. The steps are in `scripts/release.sh`.
+
 DSH has no API for deleting or rewinding sessions, so parts of the plugin rely on DSH internals. It was built
 against 0.3.0-rc.5 and has no version check: a part keeps working as long as what it uses is there, and
 Rewind and Delete refuse when they cannot be sure. DSH itself keeps working either way. If something stops
