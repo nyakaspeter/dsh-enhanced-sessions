@@ -59,6 +59,9 @@ dsh plugin --profile desktop add github:nyakaspeter/dsh-enhanced-sessions
 Then restart DSH. Remove `dsh-session-folders` and `dsh-delete-session` first, since they do the same
 jobs. Workspaces where session folders were on stay on.
 
+When there is a newer version, the plugin's page in **Plugins** shows **Update available**. It asks GitHub
+for this at most once a day. To update, run the command again and restart DSH.
+
 ## Development
 
 To run it from a local copy, add `link:/path/to/dsh-enhanced-sessions` instead of the GitHub address. When
