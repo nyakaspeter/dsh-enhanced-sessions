@@ -1,6 +1,6 @@
 {
   "name": "dsh-enhanced-sessions",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Adds Fork and Rewind to your messages in DeepSeek Harness, gives each session its own dated folder, and adds Delete session to the session menu.",
   "icon": "./icon.svg",
   "repository": {

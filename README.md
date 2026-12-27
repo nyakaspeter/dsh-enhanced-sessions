@@ -77,7 +77,7 @@ changes raise the middle number, anything else the last one) and puts it into th
 runs the tests on Windows and publishes the release. The steps are in `scripts/release.sh`.
 
 DSH has no API for deleting or rewinding sessions, so parts of the plugin rely on DSH internals. It was built
-against 0.3.0-rc.5 and has no version check: a part keeps working as long as what it uses is there, and
+against 0.3.0-rc.5, tested on 0.4.0-rc.1, and has no version check: a part keeps working as long as what it uses is there, and
 Rewind and Delete refuse when they cannot be sure. DSH itself keeps working either way. If something stops
 working after a DSH update, check these first:
 
@@ -90,5 +90,6 @@ working after a DSH update, check these first:
 - the `agentLoop.scope(<id>)` effect: used to close a loaded session
 - `sessionPersistence.list` and its `location`: used to find what to delete. DSH's SQLite store has no
   separate files for a session, so Delete refuses there
+- `workspaceRegistry.environments.mainDirectory`: used to find the folder of a workspace for the switch
 - `workspaceRegistry.headers` and `.sessionPaths`, `sessionProjectionCache.table` and the
   `api-session/removed` event: used to remove a deleted session from DSH's lists

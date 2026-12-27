@@ -57,7 +57,9 @@ export function apply(ctx) {
   route('folders', async ({ workspaceId, on }) => {
     const workspace = ctx.workspaceRegistry.list().find(({ id }) => id === workspaceId)
     if (!workspace) throw new Error('Unknown workspace.')
-    const marker = join(workspace.path, MARKER)
+    // Before 0.4, DSH kept the folder on the workspace itself.
+    const folder = workspace.path ?? ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)
+    const marker = join(folder, MARKER)
     if (on === true) await writeFile(marker, '')
     if (on === false) await rm(marker, { force: true })
     return { on: existsSync(marker) }
