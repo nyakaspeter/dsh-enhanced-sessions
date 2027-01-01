@@ -195,9 +195,56 @@ window.__ModuleLoader__.load({
       }, h(Tag, { tone: 'info' }, `Update available: v${release.version}`))
     }
 
+    // DSH 0.4's ProjectRow prefers the creation directory over the live working directory.
+    // Adapt only its view of the session and environment. The workspace itself stays put.
+    function SessionFolderRow({ ProjectRow, ...props }) {
+      const { sessionId, useProjection, useWorkspaces, useSessions, useEnvironments } = props
+      const cwd = useProjection('workingDirectory')
+      const root = useWorkspaces(({ items }) => items.find(w => w.sessionIds.includes(sessionId))?.path)
+      const prefix = root?.replace(/[/\\]*$/, '')
+      const child = root && cwd?.startsWith(prefix) ? cwd.slice(prefix.length) : ''
+      // Leave worktrees and other manual directory changes to DSH.
+      const moved = /^[/\\]\d{4}-\d{2}-\d{2}(?:-[^/\\]+)?$/.test(child)
+      return h(ProjectRow, {
+        ...props,
+        useSessions(select) {
+          return useSessions(snapshot => {
+            const session = snapshot.byId[sessionId]
+            if (!moved || !session) return select(snapshot)
+            return select({ ...snapshot, byId: { ...snapshot.byId, [sessionId]: { ...session, cwd } } })
+          })
+        },
+        useEnvironments(select) {
+          // Don't list the replaced workspace root again as an additional folder.
+          const resources = useEnvironments(select)
+          return React.useMemo(() => moved && Array.isArray(resources)
+            ? resources.filter(resource => resource.path !== root)
+            : resources, [resources, moved, root])
+        },
+      })
+    }
+
     return {
       inject: ['contextMenus', 'slots'],
       apply(ctx) {
+        const rows = 'conversation.session.panel.environment.row'
+        ctx.slots.inject(rows, () => {
+          // The panel may declare the slot before registering its own row.
+          let unsubscribe, remove
+          const install = () => {
+            const project = ctx.slots.entries?.(rows).find(entry => entry.options.id === 'project')
+            if (!project) return
+            unsubscribe?.()
+            if ((project.options.priority ?? 0) !== 0 || !project.inject) return
+            remove = ctx.slots.register({
+              name: rows, ...project.options, priority: -1, locale: project.locale, inject: project.inject,
+            }, props => h(SessionFolderRow, { ...props, ProjectRow: project.component }))
+          }
+          unsubscribe = ctx.slots.subscribe?.(rows, install)
+          install()
+          return () => { unsubscribe?.(); remove?.() }
+        })
+
         ctx.slots.inject('plugins.detail.badge', () => ctx.slots.register({ name: 'plugins.detail.badge', id: 'dsh-enhanced-sessions' }, UpdateTag))
 
         ctx.slots.inject('contextMenu.icon', function* () {
